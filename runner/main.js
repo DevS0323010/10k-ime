@@ -1,6 +1,6 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
-  zh_quote_cycles, ZH_NO_INITIAL, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM,
+  zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM,
 } from "./maps.js";
 import { en_rank, zh_rank } from "./ranker.js";
 import { clear_filter_cache, zh_has_prefix } from "./read_data.js";
@@ -15,7 +15,7 @@ const st = {
   after: "", // committed text after the cursor
   en_buf: "", // English: key digits of the word being typed
   zh_done: [], // Chinese: finished syllables of the word being typed
-  zh_cur: {}, // Chinese: syllable being typed {group, initial, ini_label, vowel, coda, tone}
+  zh_cur: {}, // Chinese: syllable being typed {group, initial, ini_label, vowel, coda, tone, wild}
   cands: [],
   page: 0,
   expanded: false, // "…" opened: candidates cover the keys
@@ -100,6 +100,7 @@ function zh_stage(c) {
 // Alternative codes of one (possibly unfinished) syllable.
 function zh_syllable_codes(c) {
   const head = c.initial ?? c.group ?? "";
+  if (c.wild) return [head + ZH_WILD]; // ? key: any final, any tone
   if (!c.vowel) return [head];
   let rests = [c.vowel];
   if (c.coda) {
@@ -126,10 +127,12 @@ function zh_seqs() {
 // Zhuyin of each final code ("61" -> ㄧ, "34" -> ㄨㄤ), from the vowel table.
 const ZH_FINAL = {};
 for (const v of zh_vowels.flat()) {
+  if (v === zh_wild) continue;
   ZH_FINAL[v.code] = v.label;
   v.codas?.forEach((label, i) => {
     const code = zh_vowel_fallback[v.code][i + 1];
-    if (code === v.code + (i + 1)) ZH_FINAL[code] = label; // the key's own cell, not a fallback
+    // the key's own cell, not a fallback (every cell of the ㄩ key is a real final)
+    if (code === v.code + (i + 1) || v.code === "4") ZH_FINAL[code] = label;
   });
 }
 ZH_FINAL["21"] = "ㄧㄞ";
@@ -154,9 +157,10 @@ function final_label(code, initial) {
 // ㄐㄗ, ㄛ/ㄜ/ㄝ, Ø/ㄦ and ㄧ/ㄧㄞ stand for more than one sound; the rest of the
 // syllable (or the data) picks one, e.g. ㄐㄗ + ㄧ + ˋ shows ㄐㄧˋ.
 function zh_syllable_label(c) {
-  if (!c.initial) return c.group ? zh_groups[c.group - 1].label + "?" : "";
+  if (!c.initial) return c.group ? zh_groups[c.group - 1].label + "…" : ""; // group picked, consonant not yet
   const tone = c.tone ? zh_tones.find(([, t]) => t === c.tone)[0] : "";
   let ini = c.ini_label === "Ø" ? "" : c.ini_label;
+  if (c.wild) return (ini || "Ø") + "?"; // consonant only, typed with the ? key
   if (!c.vowel) return ini;
   let finals = zh_syllable_codes(c).map((code) => code.slice(c.initial.length, code.length - (c.tone ? 1 : 0)));
   if (finals.length > 1) { // keep the spellings the dictionary has
@@ -177,6 +181,7 @@ function zh_back() {
   else if (st.zh_done.length) {
     st.zh_cur = st.zh_done.pop();
     delete st.zh_cur.tone;
+    delete st.zh_cur.wild; // back to the vowel keys, ? included
   }
 }
 
@@ -205,6 +210,7 @@ function vowel_sub(v, initial) {
 }
 // A vowel key that leads to nothing with this consonant is greyed out (ㄅ + ㄩ).
 const vowel_key = (initial) => (v) => {
+  if (v === zh_wild) return K(v.label, "zh_wild", null);
   const sub = vowel_sub(v, initial);
   const off = !sub && !zh_syllable_exists(initial, v.code);
   return { ...K(final_label(v.code, initial), "zh_vowel", v.code, off), sub };
@@ -520,6 +526,11 @@ function on_key(id, key) {
       st.zh_done.push(c);
       st.zh_cur = {};
       break;
+    case "zh_wild": // end the syllable at its consonant; next comes another consonant
+      c.wild = true;
+      st.zh_done.push(c);
+      st.zh_cur = {};
+      break;
     // ---- fn menu
     case "exit":
       st.mode = "main";
@@ -578,7 +589,7 @@ function on_key(id, key) {
 const KIND = {
   key: "group", // English letter-group keys reuse the Zhuyin consonant-group color
   letter: "input", raw: "input", zh_initial: "input",
-  zh_group: "group", zh_vowel: "vowel", zh_coda: "coda", zh_tone: "tone",
+  zh_group: "group", zh_vowel: "vowel", zh_coda: "coda", zh_tone: "tone", zh_wild: "tone",
   tap: "punc", pair: "punc", quote: "punc", space: "space",
   // Function keys, by what they do:
   //   menu    opens another set of keys (Fn, 123, ?!, abc…, "…" in the bar)

@@ -2,7 +2,7 @@
 // en_keyed.json / zh_keyed.json are written by get_sequences.py / get_chinese_sequences.py.
 import EN_KEYED from "../data/curated/en_keyed.json" with { type: "json" };
 import ZH_KEYED from "../data/curated/zh_keyed.json" with { type: "json" };
-import { en_maps } from "./maps.js";
+import { en_maps, ZH_WILD } from "./maps.js";
 
 // Binary search: index of the first key >= p in a sorted array.
 function lower_bound(keys, p) {
@@ -22,7 +22,7 @@ function filtered(tag, list, keys, codes_of) {
   let r = filter_cache.get(id);
   if (r) return r;
   const base = keys.length > 1 ? filtered(tag, list, keys.slice(0, -1), codes_of) : list;
-  r = base.filter(([w]) => codes_of(w).some((c) => c.startsWith(keys)));
+  r = base.filter(([w]) => codes_of(w).some((c) => zh_code_starts(c, keys)));
   filter_cache.set(id, r);
   return r;
 }
@@ -108,18 +108,59 @@ const zh_keys = ZH_KEYED.exact.map((p) => p[0]);
 const zh_phr = ZH_KEYED.phrases, zh_phr_keys = Object.keys(zh_phr);
 const zh_cache = new Map(), zh_chr_cache = new Map();
 
+// ---- Wildcard codes. A syllable typed with ? is its initial + ZH_WILD
+// ("11*51*21*" = ㄅ ? ㄓ ? ㄉ ?); ZH_WILD stands for any final and tone.
+const wild_cache = new Map();
+function wild(p) {
+  let r = wild_cache.get(p);
+  if (!r) {
+    const body = p.split(ZH_WILD).join("\\d*[a-e]"); // a final is digits, a tone one letter
+    r = { head: p.slice(0, p.indexOf(ZH_WILD)), exact: new RegExp("^" + body + "$"), start: new RegExp("^" + body) };
+    wild_cache.set(p, r);
+  }
+  return r;
+}
+// Does `code` start with p / equal p? p may hold wildcards.
+export function zh_code_starts(code, p) {
+  return p.includes(ZH_WILD) ? wild(p).start.test(code) : code.startsWith(p);
+}
+export function zh_code_is(code, p) {
+  return p.includes(ZH_WILD) ? wild(p).exact.test(code) : code === p;
+}
+// zh_keys indexes from the first one that can match p, while they still can.
+function* zh_key_range(p) {
+  const head = p.includes(ZH_WILD) ? wild(p).head : p;
+  for (let i = lower_bound(zh_keys, head); i < zh_keys.length && zh_keys[i].startsWith(head); i++)
+    if (zh_code_starts(zh_keys[i], p)) yield i;
+}
+
+// {word: count} of every code equal to p (several codes when p has wildcards).
+const zh_exact_cache = new Map();
+export function zh_exact_words(p) {
+  if (!p.includes(ZH_WILD)) return zh_exact.get(p);
+  let r = zh_exact_cache.get(p);
+  if (!r) {
+    r = {};
+    for (const i of zh_key_range(p))
+      if (wild(p).exact.test(zh_keys[i]))
+        for (const [w, c] of Object.entries(zh_exact.get(zh_keys[i]))) if (!(r[w] >= c)) r[w] = c;
+    zh_exact_cache.set(p, r);
+  }
+  return r;
+}
+
 // Does any word's code start with p? (Is this syllable spelling real?)
 export function zh_has_prefix(p) {
   const i = lower_bound(zh_keys, p);
   return i < zh_keys.length && zh_keys[i].startsWith(p);
 }
 
-// All words whose code starts with p: [[word, count], ...] best first.
+// All words whose code starts with p (wildcards allowed): [[word, count], ...] best first.
 export function zh_lookup(p) {
   let r = zh_cache.get(p);
   if (r) return r;
   const b = new Map();
-  for (let i = lower_bound(zh_keys, p); i < zh_keys.length && zh_keys[i].startsWith(p); i++)
+  for (const i of zh_key_range(p))
     for (const [w, c] of Object.entries(zh_exact.get(zh_keys[i]))) if (!(b.get(w) >= c)) b.set(w, c);
   r = [...b].sort((a, b) => b[1] - a[1]);
   zh_cache.set(p, r);

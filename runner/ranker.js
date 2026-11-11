@@ -7,7 +7,7 @@
 // exact words and the N_LONGER best longer words (score / N), sorted together.
 import {
   en_code, en_lookup, en_next, en_next_keys, en_next_sum, en_uni, en_uni_total,
-  build_zh_index, zh_exact, zh_lookup, zh_next, zh_next_keys, zh_next_sum, zh_right_codes, zh_count, zh_uni_total,
+  build_zh_index, zh_exact_words, zh_code_is, zh_lookup, zh_next, zh_next_keys, zh_next_sum, zh_right_codes, zh_count, zh_uni_total,
 } from "./read_data.js";
 
 const N_LONGER = 5; // longer words shown (raised from 3, which tune_en_rank.py found best for English)
@@ -59,8 +59,9 @@ export function zh_context(text, max = 4) {
 }
 
 // text: committed text so far; seq: keys typed, as one code or a list of
-// alternative codes (e.g. Ø+ㄧㄚ+.1 is both ㄧ and ㄧㄞ). Counts get +1 so
-// count-0 dictionary words (many idioms) can still rank.
+// alternative codes (e.g. Ø+ㄧㄚ+.1 is both ㄧ and ㄧㄞ). Codes may hold
+// wildcards (the ? key), so one code can match words of many readings.
+// Counts get +1 so count-0 dictionary words (many idioms) can still rank.
 export function zh_rank(text, seq, N = 8, lam = 0.7) {
   build_zh_index();
   const seqs = (Array.isArray(seq) ? seq : [seq]).filter((s) => s);
@@ -69,7 +70,7 @@ export function zh_rank(text, seq, N = 8, lam = 0.7) {
   const l = nt ? lam : 0;
 
   const exact = {};
-  for (const s of seqs) Object.assign(exact, zh_exact.get(s));
+  for (const s of seqs) Object.assign(exact, zh_exact_words(s));
   const prefix_only = seqs.length > 0 && Object.keys(exact).length === 0;
   const longer = prefix_only ? ZH_N_PREFIX : N_LONGER;
   const next_map = new Map();
@@ -94,7 +95,7 @@ export function zh_rank(text, seq, N = 8, lam = 0.7) {
   const exact_list = [], prefix_list = [];
   for (const [w, v] of val_map) {
     const is_exact = seqs.length > 0 &&
-      (w in exact || (next_map.has(w) && zh_right_codes(left, w).some((c) => seqs.includes(c))));
+      (w in exact || (next_map.has(w) && zh_right_codes(left, w).some((c) => seqs.some((s) => zh_code_is(c, s)))));
     if (is_exact) exact_list.push([w, v]);
     else prefix_list.push([w, v / N]);
   }

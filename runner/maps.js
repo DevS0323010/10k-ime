@@ -16,8 +16,11 @@ export const en_maps = {
 };
 
 // Vowel key + coda key (.1-.4) -> code of the final. Cells that don't exist
-// point to the final the user most likely meant (ㄨㄚ+.2 = ㄨ, ㄩ+.1 = ㄩ ...).
+// point to the final the user most likely meant (ㄨㄚ+.2 = ㄨ ...).
 // Ø + ㄧㄚ + .1 is both ㄧ ("61") and ㄧㄞ ("21", 崖); main.js searches both.
+// The ㄩ key holds all five ㄩ finals: ㄩ alone (the most common), then
+// .1 ㄩㄝ ("8"), .2 ㄩㄣ, .3 ㄩㄢ, .4 ㄩㄥ. The codes are the same as before,
+// so zh_keyed.json does not change.
 export const zh_vowel_fallback = {
   1: { 1: "11", 2: "12", 3: "13", 4: "14" },
   5: { 1: "51", 2: "52", 3: "53", 4: "54" },
@@ -25,8 +28,7 @@ export const zh_vowel_fallback = {
   6: { 1: "61", 2: "62", 3: "63", 4: "64" },
   3: { 1: "31", 2: "72", 3: "33", 4: "34" },
   7: { 1: "71", 2: "72", 3: "73", 4: "74" },
-  4: { 1: "4", 2: "4", 3: "43", 4: "84" },
-  8: { 1: "4", 2: "4", 3: "83", 4: "84" },
+  4: { 1: "8", 2: "83", 3: "43", 4: "84" },
 };
 
 // ------------------------------------------------------------ Chinese main layout
@@ -41,23 +43,28 @@ export const zh_groups = [
 ];
 export const ZH_NO_INITIAL = "60";
 
+// Wildcard: ends the syllable at its consonant, matching any final and tone,
+// so ㄅ ? ㄓ ? ㄉ ? lists 不知道, 不值得, 白煮蛋 ... In codes it is ZH_WILD.
+export const ZH_WILD = "*";
+export const zh_wild = { label: "?", code: ZH_WILD, codas: null };
+
 // Vowel stage: top row keys 0-3, bottom row keys 0-4. codas = labels of .1-.4.
 export const zh_vowels = [
   [
     { label: "ㄚ", code: "1", codas: ["ㄞ", "ㄠ", "ㄢ", "ㄤ"] },
     { label: "ㄧㄚ", code: "2", codas: ["ㄧ/ㄧㄞ", "ㄧㄠ", "ㄧㄢ", "ㄧㄤ"] },
     { label: "ㄨㄚ", code: "3", codas: ["ㄨㄞ", "ㄨ", "ㄨㄢ", "ㄨㄤ"] },
-    { label: "ㄩ", code: "4", codas: ["ㄩ", "ㄩ", "ㄩㄢ", "ㄩㄥ"] },
+    { label: "ㄩ", code: "4", codas: ["ㄩㄝ", "ㄩㄣ", "ㄩㄢ", "ㄩㄥ"] },
   ],
   [
     { label: "ㄛ/ㄜ/ㄝ", code: "5", codas: ["ㄟ", "ㄡ", "ㄣ", "ㄥ"] },
     { label: "ㄧㄝ", code: "6", codas: ["ㄧ", "ㄧㄡ", "ㄧㄣ", "ㄧㄥ"] },
     { label: "ㄨㄛ", code: "7", codas: ["ㄨㄟ", "ㄨ", "ㄨㄣ", "ㄨㄥ"] },
-    { label: "ㄩㄝ", code: "8", codas: ["ㄩ", "ㄩ", "ㄩㄣ", "ㄩㄥ"] },
     { label: "Ø/ㄦ", code: "9", codas: null }, // no coda: straight to the tones
+    zh_wild, // bottom-right corner
   ],
 ];
-export const zh_vowel_by_code = Object.fromEntries(zh_vowels.flat().map((v) => [v.code, v]));
+export const zh_vowel_by_code = Object.fromEntries(zh_vowels.flat().filter((v) => v !== zh_wild).map((v) => [v.code, v]));
 
 // Tone row (大千 number-row order, ˉ in the space position).
 export const zh_tones = [["ˇ", "a"], ["ˋ", "b"], ["ˊ", "c"], ["˙", "d"], ["ˉ", "e"]];
