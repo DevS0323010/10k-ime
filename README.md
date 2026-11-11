@@ -37,7 +37,12 @@ When there are more than 5 candidates, the 5th slot becomes **…**. It opens th
 
 ### Fn menu (both languages)
 
-Fn opens: ↵ new line, **?!** punctuation, **🌐** switch language, ⌧ clear, **123** numbers, **abc…** single letters (Chinese: **ㄅㄆㄇ…** and **ㄚㄛㄜ…** single Zhuyin), ⇧ caps (English only), ⧉ copy to clipboard, and 🔊 read aloud. ⇧ and 🔊 keep the menu open so they can be pressed again; ✕ in the same corner closes it.
+Fn opens: ↵ new line, **?!** punctuation, **🌐** switch language, ⌧ clear, **123** numbers, **abc…** single letters (Chinese: **ㄅㄆㄇ…** and **ㄚㄛㄜ…** single Zhuyin), ⇧ caps (English only), ⧉ copy to clipboard, and 🔊 read aloud. ⇧ and 🔊 keep the menu open so they can be pressed again; ✕ in the same corner closes it. While the menu is open the candidate bar shows no suggestions. It holds the read-aloud settings instead:
+
+- **−** / **+** make reading slower or faster (0.5× to 3×). The key between them shows the current speed; tap it to go back to 1×.
+- **123** chooses which voice reads characters that belong to neither language (digits, symbols): **↔ nearest** (default) follows the closest Chinese or English character, so 我有 12 個蘋果 reads 十二 and iPhone 15 reads "fifteen"; **🌐 keyboard** follows the current input language; **中** and **EN** always use Chinese or English. A number goes to the closer side as a whole, and to the left side on a tie.
+
+Both settings are remembered in the browser.
 
 ### Multi-tap modes
 

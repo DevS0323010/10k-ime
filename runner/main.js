@@ -321,6 +321,10 @@ function commit_pending() {
 }
 
 function on_candidate(col) {
+  if (st.mode === "fn") { // the bar holds the read-aloud settings
+    fn_bar()[col][2]?.();
+    return;
+  }
   if (st.cands.length > SLOTS && col === SLOTS - 1) { // "…": open the full list over the keys
     st.expanded = true;
     st.xpage = 0;
@@ -431,22 +435,58 @@ function quote_variants(base) {
 
 // ------------------------------------------------------------ keys
 
-// Read the text aloud. The voice depends on the text, not the current mode:
-// Chinese runs (Han, Zhuyin, full-width punctuation) use a Chinese voice,
-// everything else an English one, queued in order.
+// Read the text aloud. Chinese characters (Han, Zhuyin, full-width
+// punctuation) use a Chinese voice and Latin letters an English one. Every
+// other character (digits, spaces, symbols) has no language of its own: the
+// number-language setting decides which voice reads it, so "我有 12 個蘋果"
+// can say 十二 instead of "twelve".
 const ZH_RUN = /[\p{Script=Han}\u3100-\u312f\u31a0-\u31bf\u3000-\u303f\uff00-\uffef]/u;
+const EN_RUN = /[A-Za-z]/;
+const LANG_OF = { zh: "zh-TW", en: "en-US" };
 
-function speech_runs(text) {
-  const runs = [];
-  for (const ch of text) {
-    const lang = ZH_RUN.test(ch) ? "zh-TW" : /[A-Za-z0-9]/.test(ch) ? "en-US" : null; // null: joins either side
-    const last = runs.at(-1);
-    if (last && (lang === null || last.lang === null || last.lang === lang)) {
-      last.text += ch;
-      last.lang ??= lang;
-    } else runs.push({ lang, text: ch });
+// Number-language settings, in the order the Fn bar cycles through them.
+//   near  the closest Chinese or English character (the default)
+//   ime   the language the keyboard is in now
+//   zh    always Chinese        en  always English
+const TTS_NUM_MODES = ["near", "ime", "zh", "en"];
+const TTS_NUM_LABEL = { near: ["123 ↔", "nearest"], ime: ["123 🌐\uFE0E", "keyboard"], zh: ["123 中", "Chinese"], en: ["123 EN", "English"] };
+
+// Language of each neutral stretch of characters. "near" works per word
+// (characters between spaces), so a number is read in one voice: it goes to
+// the closer side, and to the left one on a tie.
+function resolve_neutral(langs, chars_, mode) {
+  const fixed = mode === "zh" || mode === "en" ? LANG_OF[mode] : mode === "ime" ? LANG_OF[st.lang] : null;
+  const n = langs.length;
+  for (let i = 0; i < n; ) {
+    if (langs[i]) { i++; continue; }
+    let j = i;
+    while (j < n && !langs[j]) j++; // [i, j) has no language of its own
+    const left = i > 0 ? langs[i - 1] : null, right = j < n ? langs[j] : null;
+    const fallback = left ?? right ?? LANG_OF[st.lang];
+    for (let k = i; k < j; ) {
+      if (/\s/.test(chars_[k])) { langs[k] = langs[k - 1] ?? fallback; k++; continue; } // a space goes with what is before it
+      if (fixed) { langs[k++] = fixed; continue; }
+      let e = k;
+      while (e < j && !/\s/.test(chars_[e])) e++; // one word: [k, e)
+      const dl = left ? k - i + 1 : Infinity, dr = right ? j - e + 1 : Infinity;
+      const lang = dl === Infinity && dr === Infinity ? fallback : dl <= dr ? left : right;
+      for (; k < e; k++) langs[k] = lang;
+    }
+    i = j;
   }
-  return runs.filter((r) => r.lang && /\S/.test(r.text));
+  return langs;
+}
+
+function speech_runs(text, mode = tts_num) {
+  const cs = [...text];
+  const langs = resolve_neutral(cs.map((ch) => (ZH_RUN.test(ch) ? LANG_OF.zh : EN_RUN.test(ch) ? LANG_OF.en : null)), cs, mode);
+  const runs = [];
+  cs.forEach((ch, i) => {
+    const last = runs.at(-1);
+    if (last && last.lang === langs[i]) last.text += ch;
+    else runs.push({ lang: langs[i], text: ch });
+  });
+  return runs.filter((r) => /[\p{L}\p{N}]/u.test(r.text)); // skip runs of only spaces and symbols
 }
 
 function voice_for(lang) {
@@ -455,12 +495,48 @@ function voice_for(lang) {
   return voices.find((v) => v.lang.replace("_", "-") === lang) ?? voices.find((v) => v.lang.startsWith(base));
 }
 
+// Read-aloud settings, set on the candidate bar while the Fn menu is open:
+// slower / back to 1× / faster, then the number-language toggle.
+// Remembered in this browser when storage is available.
+const TTS_RATES = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+let tts_rate = 1, tts_num = "near";
+try {
+  const r = Number(localStorage.getItem("tts_rate"));
+  if (TTS_RATES.includes(r)) tts_rate = r;
+  const m = localStorage.getItem("tts_num");
+  if (TTS_NUM_MODES.includes(m)) tts_num = m;
+} catch {}
+function save(key, value) {
+  try { localStorage.setItem(key, String(value)); } catch {}
+}
+function step_tts_rate(d) { // d = -1 slower, +1 faster, 0 back to 1×
+  const i = TTS_RATES.indexOf(tts_rate);
+  tts_rate = d === 0 ? 1 : TTS_RATES[Math.max(0, Math.min(TTS_RATES.length - 1, i + d))];
+  save("tts_rate", tts_rate);
+}
+function next_tts_num() {
+  tts_num = TTS_NUM_MODES[(TTS_NUM_MODES.indexOf(tts_num) + 1) % TTS_NUM_MODES.length];
+  save("tts_num", tts_num);
+}
+// The Fn bar: [label, sub, action, highlighted] for slots 0-4.
+function fn_bar() {
+  const min = tts_rate === TTS_RATES[0], max = tts_rate === TTS_RATES.at(-1);
+  return [
+    ["−", "slower", min ? null : () => step_tts_rate(-1)],
+    [tts_rate + "×", tts_rate === 1 ? "speed" : "↺ 1×", () => step_tts_rate(0), tts_rate !== 1],
+    ["+", "faster", max ? null : () => step_tts_rate(1)],
+    [...TTS_NUM_LABEL[tts_num], next_tts_num],
+    ["", "", null],
+  ];
+}
+
 function speak() {
   if (!("speechSynthesis" in globalThis)) return;
   speechSynthesis.cancel(); // pressing again restarts instead of queueing twice
   for (const { lang, text } of speech_runs(st.text + st.after)) {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang;
+    u.rate = tts_rate;
     const v = voice_for(lang);
     if (v) u.voice = v;
     speechSynthesis.speak(u);
@@ -749,10 +825,23 @@ function draw_buttons() {
       el.dataset.kind = KIND[key.act] ?? "input";
     }
 
+  if (st.mode === "fn") { // no suggestions in the menu: the bar holds the read-aloud settings
+    fn_bar().forEach(([label, sub, act, on], i) => {
+      const el = $("0" + i);
+      set_label(el, label, sub);
+      el.disabled = false;
+      el.dataset.kind = !label ? "empty" : act ? "action" : "none";
+      el.classList.toggle("off", !!label && !act);
+      el.classList.toggle("first", false);
+      el.classList.toggle("on", !!on);
+    });
+    return fit_all();
+  }
   const per = per_page(), start = st.page * per;
   for (let i = 0; i < SLOTS; i++) {
     const el = $("0" + i);
     set_label(el, "");
+    el.classList.remove("on", "off"); // left over from the Fn bar
     el.dataset.kind = "cand";
     if (st.cands.length > SLOTS && i === SLOTS - 1) {
       el.innerText = "…";
