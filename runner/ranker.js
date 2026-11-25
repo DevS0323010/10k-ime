@@ -1,12 +1,14 @@
 // Candidate ranking. Data and lookups live in read_data.js.
-// English: score = lam * P(word | previous word) + (1 - lam) * P(word).
-// Defaults N = 8, lam = 0.7 come from tune_en_rank.py. Chinese has its own
-// scoring and whole-phrase conversion: see the Chinese section below.
+// English: with en_ngrams.json, P(word | the last 1-2 words) by Witten-Bell
+// backoff (see en_p below); without it lam * P(word | previous word) +
+// (1 - lam) * P(word). Settings come from tune_en_rank.py. Chinese has its
+// own scoring and whole-phrase conversion: see the Chinese section below.
 //
 // English returned list: slot 1 = best word with exactly the typed code, then the other
 // exact words and the N_LONGER best longer words (score / N), sorted together.
 import {
   en_code, en_lookup, en_next, en_next_keys, en_next_sum, en_uni, en_uni_total,
+  en_order, en_ctx_total, en_ctx_next, en_ctx_next_keys,
   build_zh_index, zh_exact_words, zh_code_is, zh_code_starts, zh_lookup, zh_next, zh_next_keys, zh_next_sum, zh_right_codes, zh_count, zh_uni_total,
 } from "./read_data.js";
 
@@ -25,9 +27,101 @@ function order(exact_list, prefix_list, longer = N_LONGER) {
   return options;
 }
 
-// prev: previous word ("" or "<s>" at the start of a sentence); seq: keys typed.
-export function en_rank(prev, seq, N = 8, lam = 0.7) {
+// ---------------------------------------------------------------- English
+//
+// With en_ngrams.json, a word's score is its probability after the last
+// words typed, by Witten-Bell backoff from the longest context seen:
+//   P(w | h) = (n(h, w) + EN_WB * t(h) * P(w | shorter h)) / (n(h) + EN_WB * t(h))
+// n(h) = times context h was seen, t(h) = different words seen after it,
+// starting from P(w) = word count / total. A context seen often with few
+// different followers ("thank" -> you) is trusted a lot; a rare one or one
+// followed by anything ("the") falls back on the shorter context and word
+// counts. This replaces the fixed lam: the weight now depends on the evidence.
+//
+// Phrase prediction: with nothing typed, the best next words are extended
+// while the following word is likely enough (P >= EN_PHRASE_MIN), e.g.
+// "don't know" after "I", "you very much" after "thank". A phrase scores its
+// words' probabilities multiplied; tapping it types the whole phrase.
+const EN_WB = 0.5; // backoff strength (tune_en_rank.py --score wb --wb ...)
+const EN_PHRASE_MIN = 0.2; // (tune_en_rank.py --phrase-min ...)
+const EN_PHRASE_WORDS = 3; // longest phrase
+const EN_PHRASE_FROM = 8; // best next words tried as phrase starts
+const EN_N_NEXT = 12; // suggestions with nothing typed (the expanded list holds 12)
+
+const en_key = (w) => (w === "<s>" ? w : w.toLowerCase().replace(/\.$/, ""));
+
+// Contexts of the history, shortest first, while each one has data.
+function en_contexts(hist) {
+  const out = [];
+  for (let k = 1; k <= Math.min(en_order - 1, hist.length); k++) {
+    const ctx = hist.slice(-k).join(" ");
+    const t = en_ctx_total(ctx);
+    if (!t) break;
+    out.push({ ctx, n: t[0], t: t[1], map: null });
+  }
+  return out;
+}
+
+function en_p(w, ctxs) {
+  let p = (en_uni.get(w) ?? 0) / en_uni_total;
+  for (const c of ctxs) {
+    c.map ??= new Map(en_ctx_next(c.ctx));
+    p = ((c.map.get(w) ?? 0) + EN_WB * c.t * p) / (c.n + EN_WB * c.t);
+  }
+  return p;
+}
+
+// Phrases starting with the best next words: [[phrase, score], ...].
+function en_phrases(hist, firsts) {
+  const out = [];
+  for (const [w1, p1] of firsts.slice(0, EN_PHRASE_FROM)) {
+    const words = [w1];
+    let p = p1, h = [...hist, en_key(w1)];
+    while (words.length < EN_PHRASE_WORDS) {
+      const ctxs = en_contexts(h);
+      if (ctxs.length < 1) break;
+      let best = null;
+      for (const [w] of en_ctx_next(ctxs.at(-1).ctx).slice(0, 5)) {
+        const q = en_p(w, ctxs);
+        if (!best || q > best[1]) best = [w, q];
+      }
+      if (!best || best[1] < EN_PHRASE_MIN) break;
+      words.push(best[0]);
+      p *= best[1];
+      h = [...h, en_key(best[0])];
+    }
+    if (words.length > 1) out.push([words.join(" "), p]);
+  }
+  return out;
+}
+
+// prev: previous word ("" or "<s>" at the start of a sentence); seq: keys typed;
+// hist: the last words before the cursor, oldest first, starting with "<s>"
+// when the sentence (or clause) starts there (main.js en_history).
+export function en_rank(prev, seq, hist = null, N = 8, lam = 0.7) {
   if (prev == "") prev = "<s>";
+  if (!en_ctx_total("<s>")) return en_rank_bigram(prev, seq, N, lam);
+  hist = (hist?.length ? hist : [prev]).map(en_key);
+  const ctxs = en_contexts(hist);
+  const cand = new Set();
+  if (seq) for (const [w] of en_lookup(seq)) cand.add(w);
+  for (const c of ctxs) for (const [w] of seq ? en_ctx_next_keys(c.ctx, seq) : en_ctx_next(c.ctx)) cand.add(w);
+
+  const exact_list = [], prefix_list = [];
+  for (const w of cand) {
+    const v = en_p(w, ctxs);
+    if (seq && en_code(w) == seq) exact_list.push([w, v]);
+    else prefix_list.push([w, v / N]);
+  }
+  if (seq) return order(exact_list, prefix_list);
+  prefix_list.sort((a, b) => b[1] - a[1]);
+  const firsts = prefix_list.slice(0, EN_PHRASE_FROM).map(([w, v]) => [w, v * N]);
+  for (const [ph, v] of en_phrases(hist, firsts)) prefix_list.push([ph, v / N]);
+  return order([], prefix_list, EN_N_NEXT);
+}
+
+// Without en_ngrams.json: score = lam * P(word | previous word) + (1 - lam) * P(word).
+function en_rank_bigram(prev, seq, N, lam) {
   const values = seq == "" ? [] : en_lookup(seq);
   const next = seq == "" ? en_next(prev) : en_next_keys(prev, seq);
   const nt = en_next_sum(prev);

@@ -2,7 +2,7 @@ import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
   zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM,
 } from "./maps.js";
-import { en_rank, zh_rank } from "./ranker.js";
+import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js";
 import { clear_filter_cache, zh_has_prefix } from "./read_data.js";
 
 const SLOTS = 5; // candidate buttons "00".."04"
@@ -85,6 +85,17 @@ function en_prev() {
   const last = last_token();
   if (last.endsWith(".") && EN_TITLES.has(last.slice(0, -1).toLowerCase())) return last;
   return last.replace(/^[^A-Za-z']+/, "").replace(/[^A-Za-z'\-]+$/, "");
+}
+
+// Last words before the cursor for en_rank's longer contexts, oldest first,
+// as get_sequences.py counted them: "<s>" first when a sentence or clause
+// (after , ; : or anything but letters) starts within them. "Mr." -> "Mr".
+const EN_TITLE_DOT = new RegExp("\\b(" + [...EN_TITLES].join("|") + ")\\.", "gi");
+function en_history(n = 3) {
+  if (at_sentence_start()) return ["<s>"];
+  const t = st.text.slice(-300).replace(EN_TITLE_DOT, "$1");
+  const words = t.match(/[A-Za-z'\- ]*$/)[0].split(" ").map((w) => w.replace(/^['-]+|-+$/g, "")).filter((w) => w);
+  return ["<s>", ...words].slice(-n);
 }
 
 // ------------------------------------------------------------ Chinese syllables
@@ -285,7 +296,7 @@ function refresh_cands() {
   st.sel = 0;
   st.sel_moved = false;
   if (st.mode !== "main") return (st.cands = []);
-  if (st.lang === "en") st.cands = en_rank(en_prev(), st.en_buf);
+  if (st.lang === "en") st.cands = en_rank(en_prev(), st.en_buf, en_history());
   else st.cands = zh_rank(st.text, zh_composing() ? zh_seqs() : "");
 }
 
@@ -304,9 +315,15 @@ function commit(word) {
     if (st.caps === 1) st.caps = 0; // Title is one-shot
     st.en_buf = "";
   } else {
+    // A word may cover only the first syllables typed (the others stay to
+    // be converted next), or all of them (a whole converted phrase).
+    const typed = [...st.zh_done, st.zh_cur].filter((c) => Object.keys(c).length);
+    zh_commit(word, st.text); // learn from the pick
     st.text += word;
-    st.zh_done = [];
-    st.zh_cur = {};
+    const rest = typed.slice(zh_span(word, typed.length));
+    st.zh_cur = rest.length && rest.at(-1) === st.zh_cur ? rest.pop() : {};
+    st.zh_done = rest;
+    if (zh_composing()) st.just_done = false; // still typing: the arrows browse these candidates
   }
   clear_filter_cache();
 }
@@ -315,6 +332,12 @@ function commit(word) {
 function commit_pending() {
   const typing = st.lang === "en" ? st.en_buf : zh_composing();
   if (typing && st.cands.length) commit(st.cands[st.sel] ?? st.cands[0]);
+  // Chinese: a pick that covered only the first syllables leaves the rest; convert them too.
+  for (let i = 0; st.lang === "zh" && zh_composing() && i < 50; i++) {
+    const c = zh_rank(st.text, zh_seqs());
+    if (!c.length) break;
+    commit(c[0]);
+  }
   st.en_buf = "";
   st.zh_done = [];
   st.zh_cur = {};

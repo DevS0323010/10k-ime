@@ -101,6 +101,35 @@ export function en_next_sum(prev) {
   return t;
 }
 
+// ---- Longer English contexts (en_ngrams.json, get_sequences.py). Optional:
+// without the file en_rank uses bigrams only, as before.
+// Contexts are lower-case words joined by spaces ("<s> i", "want to").
+let EN_NGRAMS = null;
+try {
+  EN_NGRAMS = (await import("../data/curated/en_ngrams.json", { with: { type: "json" } })).default;
+} catch {}
+export const en_order = EN_NGRAMS?.order ?? 2;
+const en_ctx_cache = new Map();
+// [times seen, different words after it] for a context of 1+ words, or null.
+export function en_ctx_total(ctx) {
+  return EN_NGRAMS?.tot && Object.hasOwn(EN_NGRAMS.tot, ctx) ? EN_NGRAMS.tot[ctx] : null;
+}
+// Words after a context: [[word, count], ...] best first. One word = en_next.
+export function en_ctx_next(ctx) {
+  if (!ctx.includes(" ")) return en_next(ctx);
+  let r = en_ctx_cache.get(ctx);
+  if (!r) {
+    r = EN_NGRAMS?.next && Object.hasOwn(EN_NGRAMS.next, ctx) ? Object.entries(EN_NGRAMS.next[ctx]) : [];
+    en_ctx_cache.set(ctx, r);
+  }
+  return r;
+}
+// en_ctx_next(ctx), only words whose code starts with keys.
+export function en_ctx_next_keys(ctx, keys) {
+  if (!ctx.includes(" ")) return en_next_keys(ctx, keys);
+  return filtered("en|" + ctx, en_ctx_next(ctx), keys, (w) => [en_code(w)]);
+}
+
 // ---------------------------------------------------------------- Chinese
 
 export const zh_exact = new Map(ZH_KEYED.exact); // code -> {word: count}
