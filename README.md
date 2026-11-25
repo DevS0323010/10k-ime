@@ -12,7 +12,7 @@ This is a web-based IME: no native SDK, no app store, no build step. Open the pa
 
 | Language | Keys | Approach |
 |----------|------|----------|
-| English | 10 keys: 7 letter-group keys + Fn, Space, ⌫ | One press per letter, then pick the word. Ranked by word frequency blended with the previous word (bigrams) |
+| English | 10 keys: 7 letter-group keys + Fn, Space, ⌫ | One press per letter, then pick the word. Ranked by how likely each word is after the last one or two words (n-grams), with phrase suggestions |
 | Traditional Chinese | The same 10 keys, relabelled at each step (Zhuyin/Bopomofo) | Consonant → vowel → coda/tone, for one word or a whole phrase, then pick. Phrases are split into words automatically; ranked by frequency, the text already typed and what you picked before |
 
 ## Webapp & UI
@@ -23,14 +23,15 @@ The screen has a text box on top, then a **3×5 grid**: one row of 5 candidates 
 
 ### Candidate bar & expanded list
 
-Every key press updates the candidates. The first slot is the best word whose code matches the keys exactly; the others are the remaining exact matches and up to 5 longer words, sorted together. The highlighted candidate (blue outline, the first one unless you move it with the arrow keys) is what **Space** commits, and tapping any slot commits that one.
+Every key press updates the candidates. The first slot is the best word whose code matches the keys exactly; the others are the remaining exact matches and up to 5 longer words, sorted together. With nothing typed yet (right after a word), the list holds up to 12 next-word and phrase suggestions instead. In Chinese, the first slot is the whole typed phrase converted (see Chinese mode below). The highlighted candidate (blue outline, the first one unless you move it with the arrow keys) is what **Space** commits, and tapping any slot commits that one.
 
 When there are more than 5 candidates, the 5th slot becomes **…**. It opens the full list over the keys: 4 candidates per row on all 3 rows (12 per page), with the right column used for **✕** (collapse), **▲** (previous page) and **▼** (next page).
 
 ### English mode
 
 - **One press per letter**: the letter keys are `abcd` `efgh` `ijksz` `lmn` `opqr` `t` `uvwxy`. Press one key per letter and pick the word, like T9. While a word is being typed, the Fn corner becomes `'-` for apostrophes and hyphens.
-- **Prediction**: candidates blend word frequency with how often each word follows the previous one (weight 0.7 on the bigram). With nothing typed, the bar shows next-word guesses.
+- **Prediction**: candidates are ranked by how likely each word is after the last two words, backing off to the last word and then to word frequency when a context was rarely seen (Witten-Bell). How much a context is trusted depends on how often it was seen and how many different words followed it, so "thank" → "you" counts a lot and "the" → anything counts little. Contexts restart at the start of a sentence and after commas and similar punctuation. Without `en_ngrams.json` the older blend is used (word frequency and the previous word, weight 0.7 on the bigram).
+- **Phrase prediction**: with nothing typed, the bar shows next-word guesses, and the likeliest ones are extended into short phrases while each following word is likely enough ("don't know" after "I", "you very much" after "thank"). Tapping a phrase types all of it.
 - **Smart capitalization**: the first word of a sentence is capitalized, and so is the word after Mr., Mrs., Ms. and Dr. A period after one of these titles doesn't end the sentence, and the word after St., Jr., Sr. or vs. is not capitalized.
 - **Caps (⇧)**: cycles lowercase → Title (next word only) → ALL CAPS. The letter keys show the current state (abcd / Abcd / ABCD).
 - **Backspace**: deletes the last key of the word being typed. With nothing being typed, it deletes a whole English word before the cursor (or one character of Chinese or punctuation).
@@ -124,6 +125,7 @@ runner/
 The curated data files (`data/curated/en_keyed.json`, `data/curated/zh_keyed.json`) are committed to the repo, so the app works as soon as it is served from GitHub Pages. They already hold every word under its key code, sorted, so the browser only parses them:
 
 - `en_keyed.json`: English word counts by key code, and bigrams (which words follow each word) for next-word prediction.
+- `en_ngrams.json` (optional): which words follow each two-word context, and how often each context was seen, for longer-context and phrase prediction.
 - `zh_keyed.json`: characters and words by key code, and the list of multi-character phrases for next-character prediction.
 - `zh_next.json` (optional): which word follows which in the Tatoeba Chinese sentences, and the weight they get. Without it the app ranks Chinese by word counts only.
 
@@ -161,7 +163,7 @@ The curated data files are committed, so the app works as-is. To rebuild them fr
 ```sh
 # English
 python loader/download_data.py
-python loader/get_sequences.py           # -> data/curated/en_keyed.json
+python loader/get_sequences.py           # -> data/curated/en_keyed.json, en_ngrams.json
 
 # Chinese
 python loader/download_chinese.py
@@ -177,7 +179,7 @@ python loader/get_chinese_next.py        # -> data/curated/zh_next.json
 
 ## Data pipeline
 
-- **English**: reads the Tatoeba English sentences, counts words and bigrams, and writes each word under its 7-key code. A period after a title such as "Mr." is not treated as a sentence end. Rare words are dropped, rare bigrams are filtered, and a few stock names (Tom, Mary, …) are capped to keep the data small.
+- **English**: reads the Tatoeba English sentences, counts words, bigrams and two-word contexts (trigrams; `--order 4` for three-word contexts), and writes each word under its 7-key code. A period after a title such as "Mr." is not treated as a sentence end. Rare words are dropped, rare bigrams are filtered, and a few stock names (Tom, Mary, …) are capped to keep the data small.
 - **Chinese word pairs**: the Tatoeba Chinese sentences are converted to Taiwan Traditional with OpenCC's plain-text tables (Simplified ones through the s2tw chain, characters only; ones already in Traditional only get Taiwan character forms), sentences with characters the IME can't type are dropped, and the rest are split into McBopomofo words to count which word follows which. `get_chinese_corpus.py` also converts the Traditional sentences to Simplified and back to estimate the conversion accuracy, and lists the most common mistakes in `data/raw/tatoeba/cmn_tw_report.txt`.
 - **Chinese**: combines McBopomofo's word frequencies with its Zhuyin readings and writes every character and word under the 10-key code of its reading (initial + final + tone, per syllable). A character with several readings keeps the full count for its usual reading, 1/10 for the second and 1/100 for others. Only Big5 characters are kept. Dictionary words never seen in the corpus are kept with a count of 0.
 
@@ -186,10 +188,19 @@ python loader/get_chinese_next.py        # -> data/curated/zh_next.json
 `optimizer/` holds Python tools (standard library only):
 
 - `tune_zh_rank.py`: types held-out Tatoeba Chinese sentences as syllables through a Python copy of the phrase conversion and reports the share of characters, runs and first words converted right for each word-pair weight; `--write` stores the best one in `zh_next.json`.
-- `tune_en_rank.py`: replays real sentences through a Python copy of `en_rank` to tune the ranking settings. It reads the same `data/curated/en_keyed.json` as the web app, for example `python optimizer/tune_en_rank.py --sentences data/raw/tatoeba/eng_sentences.tsv`.
+- `tune_en_rank.py`: replays real sentences through a Python copy of `en_rank`; `--score wb` tests the n-gram ranking and phrase suggestions (`--wb`, `--phrase-min`), and `--every 10 --offset 0` with data built by `get_sequences.py --holdout` gives a fair test. It reads the same `data/curated/en_keyed.json` as the web app, for example `python optimizer/tune_en_rank.py --sentences data/raw/tatoeba/eng_sentences.tsv`.
 - `optimize_layout.py` (**obsolete**): the search that picked the English letter layout, using simulated annealing and hill climbing scored by collisions between common words and keypresses per letter (KPL). It reads `data/unigrams.tsv` and `data/bigrams.tsv`, which the pipeline no longer produces and which have been removed, so it does not run as-is. It is kept as a record of how the layout was chosen.
 
-The chosen layout and settings are already in the web app. `tune_en_rank.py` can recheck the ranking settings if the corpora change.
+The chosen layout and settings are already in the web app. `tune_en_rank.py` and `tune_zh_rank.py` can recheck the ranking settings if the corpora change.
+
+Measured on held-out Tatoeba sentences (ids ending in 0, with data built from the rest):
+
+| | Before | Now | Settings |
+|---|---|---|---|
+| English, keypresses per letter (`tune_en_rank.py`, 20,000 sentences) | 0.717 (bigram blend, weight 0.7) | 0.659 | `EN_WB = 0.5`, `EN_PHRASE_MIN = 0.2` in `ranker.js` |
+| English, cost per letter (space 1, bar tap 2, expanded list 4) | 0.908 | 0.854 | 2.6% of words entered by tapping a phrase |
+| Chinese, characters converted right (`tune_zh_rank.py`, 11,051 runs of text) | 93.2% (word counts only) | 95.0% | `lam` 0.4 in `zh_next.json` |
+| Chinese, whole runs converted right | 62.9% | 71.8% | |
 
 ## License
 

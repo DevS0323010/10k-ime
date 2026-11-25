@@ -7,7 +7,7 @@ data files.
 
 | Data file | Built from | License |
 |---|---|---|
-| `data/curated/en_keyed.json` (English) | Tatoeba English sentences | CC BY 2.0 FR (the CC0 subset is CC0 1.0) |
+| `data/curated/en_keyed.json`, `data/curated/en_ngrams.json` (English) | Tatoeba English sentences | CC BY 2.0 FR (the CC0 subset is CC0 1.0) |
 | `data/curated/zh_keyed.json` (Traditional Chinese) | McBopomofo dictionary data | MIT |
 | `data/curated/zh_next.json` (Chinese word pairs) | Tatoeba Chinese (cmn) sentences, converted to Taiwan Traditional with OpenCC's tables | CC BY 2.0 FR (the CC0 subset is CC0 1.0); conversion tables Apache 2.0 |
 
@@ -28,7 +28,8 @@ data files.
   fetched by `loader/download_chinese_corpus.py`), same licenses.
 
 Changes made: the sentences are not redistributed. The English word and
-word-pair (bigram) frequency counts in `en_keyed.json` were computed from
+word-pair (bigram) and word-sequence (n-gram) frequency counts in
+`en_keyed.json` and `en_ngrams.json` were computed from
 them: the text was split into words, punctuation and accents
 were removed, rare words were dropped and a few stock names were capped.
 
