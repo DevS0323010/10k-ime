@@ -230,3 +230,104 @@ export function zh_next_sum(left) {
   }
   return t;
 }
+
+// ---------------------------------------------------------------- Chinese user model
+// What this user committed, kept in localStorage (no server, nothing leaves
+// the browser): {uni: {word: n}, bi: {"prev\tword": n}, prev: {prev: n}, last: word}.
+// ranker.js turns it into a boost for words the user picks and next-word
+// suggestions from the user's own history.
+const ZH_USER_KEY = "zh_user_v1";
+const ZH_USER_MAX = 20000; // entries kept per table; the rarest go first
+let zh_user = null;
+function user() {
+  if (zh_user) return zh_user;
+  try { zh_user = JSON.parse(globalThis.localStorage?.getItem(ZH_USER_KEY) ?? "null"); } catch {}
+  if (!zh_user || typeof zh_user !== "object") zh_user = {};
+  for (const k of ["uni", "bi", "prev"]) if (!zh_user[k] || typeof zh_user[k] !== "object") zh_user[k] = {};
+  if (typeof zh_user.last !== "string") zh_user.last = "";
+  return zh_user;
+}
+let zh_user_next_cache = new Map();
+function prune(table) {
+  const keys = Object.keys(table);
+  if (keys.length <= ZH_USER_MAX) return;
+  keys.sort((a, b) => table[a] - table[b]);
+  for (const k of keys.slice(0, keys.length - (ZH_USER_MAX * 0.9) | 0)) delete table[k];
+}
+function save_user() {
+  zh_user_next_cache = new Map();
+  try { globalThis.localStorage?.setItem(ZH_USER_KEY, JSON.stringify(zh_user)); } catch {}
+}
+
+// Times the user committed `word`.
+export function zh_user_count(word) {
+  return user().uni[word] ?? 0;
+}
+// The word the user committed last (for next-word context), "" if none.
+export function zh_user_last() {
+  return user().last;
+}
+// Words the user typed right after `prev`: [[word, n], ...] best first, and their total.
+export function zh_user_next(prev) {
+  let r = zh_user_next_cache.get(prev);
+  if (!r) {
+    const u = user(), head = prev + "\t", list = [];
+    for (const k in u.bi) if (k.startsWith(head)) list.push([k.slice(head.length), u.bi[k]]);
+    list.sort((a, b) => b[1] - a[1]);
+    r = { list, total: u.prev[prev] ?? 0, map: new Map(list) };
+    zh_user_next_cache.set(prev, r);
+  }
+  return r;
+}
+// Record committed words, in order. prev = the word before the first one ("" = none).
+export function zh_learn(words, prev = "") {
+  const u = user();
+  for (const w of words) {
+    if (!w) continue;
+    u.uni[w] = (u.uni[w] ?? 0) + 1;
+    if (prev) {
+      u.bi[prev + "\t" + w] = (u.bi[prev + "\t" + w] ?? 0) + 1;
+      u.prev[prev] = (u.prev[prev] ?? 0) + 1;
+    }
+    prev = w;
+  }
+  u.last = prev;
+  prune(u.uni);
+  prune(u.bi);
+  prune(u.prev);
+  save_user();
+}
+// Forget everything learned (e.g. from a settings button).
+export function zh_forget() {
+  zh_user = { uni: {}, bi: {}, prev: {}, last: "" };
+  save_user();
+}
+// Is `word` in the dictionary (count 0 included)?
+export function zh_known(word) {
+  build_zh_index();
+  return zh_uni.has(word);
+}
+
+// ---------------------------------------------------------------- Chinese word pairs
+// zh_next.json (get_chinese_next.py, from the Tatoeba Chinese sentences):
+// {"lam": weight, "next": {prev: {word: count}}}, "<s>" = start of a run of
+// Chinese text. Optional: without the file the app uses word counts only.
+let ZH_NEXT = { lam: 0, next: {} };
+try {
+  ZH_NEXT = (await import("../data/curated/zh_next.json", { with: { type: "json" } })).default;
+} catch {}
+export const zh_lam = Number(ZH_NEXT.lam) || 0;
+const zh_pair_cache = new Map();
+// Words seen after prev in the corpus: {list: [[word, n], ...] best first, total, map}.
+export function zh_corpus_next(prev) {
+  let r = zh_pair_cache.get(prev);
+  if (!r) {
+    const d = Object.hasOwn(ZH_NEXT.next ?? {}, prev) ? ZH_NEXT.next[prev] : {};
+    const list = Object.entries(d);
+    let total = 0;
+    for (const [, n] of list) total += n;
+    r = { list, total, map: new Map(list) };
+    zh_pair_cache.set(prev, r);
+  }
+  return r;
+}
