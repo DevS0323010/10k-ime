@@ -13,7 +13,7 @@ This is a web-based IME: no native SDK, no app store, no build step. Open the pa
 | Language | Keys | Approach |
 |----------|------|----------|
 | English | 10 keys: 7 letter-group keys + Fn, Space, ⌫ | One press per letter, then pick the word. Ranked by word frequency blended with the previous word (bigrams) |
-| Traditional Chinese | The same 10 keys, relabelled at each step (Zhuyin/Bopomofo) | Consonant → vowel → coda/tone, then pick the character or word. Ranked by frequency blended with the text already typed |
+| Traditional Chinese | The same 10 keys, relabelled at each step (Zhuyin/Bopomofo) | Consonant → vowel → coda/tone, for one word or a whole phrase, then pick. Phrases are split into words automatically; ranked by frequency, the text already typed and what you picked before |
 
 ## Webapp & UI
 
@@ -64,7 +64,9 @@ Single letters, punctuation, numbers and single Zhuyin use multi-tap with **no t
 - **Consonant-only input (? wildcard)**: **?** on the vowel keys ends the syllable at its consonant and goes straight back to the consonant keys, matching any vowel, coda and tone. Typing ㄅ ? ㄓ ? ㄉ ? lists every word whose syllables start with ㄅ, ㄓ, ㄉ (不知道, 標準的, 不值得, 捕捉到, 不正當 …), ranked by the same frequency and context data as normal input. Full syllables and ? syllables can be mixed (ㄅㄨˋ ㄓ ? ㄉ ? narrows to 不知道, 不值得, 不支倒地). ⌫ after a ? goes back to the vowel keys of that consonant. In the text box a ? syllable shows as ㄅ?, while a consonant group still being picked shows as ㄅ….
 - **Coda fallbacks**: a vowel and coda that don't form a real final go to the closest one (for example ㄨㄚ + ㄨ → ㄨ).
 - **Clean composition text**: the text box shows only readings that can occur. ㄐㄗ + ㄧ/ㄧㄞ + ˋ shows as ㄐㄧˋ.
-- **Context prediction**: candidates use the end of the committed text (up to 4 characters) to predict the next characters. While a syllable is unfinished, up to 45 candidates are offered for the expanded list.
+- **Whole-phrase conversion**: several syllables can be typed before choosing. Slot 1 is the best way to split them into dictionary words (ㄨㄛˇ ㄒㄧㄤˇ ㄑㄩˋ ㄊㄞˊ ㄅㄟˇ → 我想去台北), scored on word frequency; then come words covering all the syllables, longer words, and words covering only the first syllables (我想去, 我想, 我). Picking one of those commits it and keeps the remaining syllables for the next pick. Punctuation or Fn commits whatever is left as converted.
+- **Context prediction**: the end of the committed text (up to 4 Chinese characters, stopping at punctuation or English) is used to finish words: a candidate that completes a dictionary word with it is ranked by how often that word occurs compared with the committed part on its own, so after 電, 腦 (電腦) beats 惱, but after 的 a rare finish like 士 (的士) does not beat 是. While a syllable is unfinished, up to 45 candidates are offered for the expanded list.
+- **Learning**: every committed word (each word of a converted phrase) and the word before it are kept in the browser's localStorage (`zh_user_v1`; nothing is sent anywhere). A word you have picked ranks with the most common words of its sound from then on, and words you often type after another one are suggested next. `zh_forget()` in read_data.js clears it.
 - **Backspace**: steps back one stage at a time while composing, then deletes one character.
 - **CJK punctuation**: the **?!** key (on the first Chinese stage and in Fn) has ，、。…：；！？—～《》「」『』（）.
 - **Single Zhuyin**: Fn → ㄅㄆㄇ… and ㄚㄛㄜ… type individual Zhuyin and tone marks with multi-tap.
@@ -123,6 +125,7 @@ The curated data files (`data/curated/en_keyed.json`, `data/curated/zh_keyed.jso
 
 - `en_keyed.json`: English word counts by key code, and bigrams (which words follow each word) for next-word prediction.
 - `zh_keyed.json`: characters and words by key code, and the list of multi-character phrases for next-character prediction.
+- `zh_next.json` (optional): which word follows which in the Tatoeba Chinese sentences, and the weight they get. Without it the app ranks Chinese by word counts only.
 
 ## Project structure
 
@@ -163,17 +166,26 @@ python loader/get_sequences.py           # -> data/curated/en_keyed.json
 # Chinese
 python loader/download_chinese.py
 python loader/get_chinese_sequences.py   # -> data/curated/zh_keyed.json
+
+# Chinese word pairs (optional; the app works without zh_next.json)
+python loader/download_chinese_corpus.py # Tatoeba Chinese sentences + OpenCC tables
+python loader/get_chinese_corpus.py      # -> data/raw/tatoeba/cmn_tw.tsv + quality report
+python loader/get_chinese_next.py --holdout
+python optimizer/tune_zh_rank.py --write # picks the word-pair weight
+python loader/get_chinese_next.py        # -> data/curated/zh_next.json
 ```
 
 ## Data pipeline
 
 - **English**: reads the Tatoeba English sentences, counts words and bigrams, and writes each word under its 7-key code. A period after a title such as "Mr." is not treated as a sentence end. Rare words are dropped, rare bigrams are filtered, and a few stock names (Tom, Mary, …) are capped to keep the data small.
+- **Chinese word pairs**: the Tatoeba Chinese sentences are converted to Taiwan Traditional with OpenCC's plain-text tables (Simplified ones through the s2tw chain, characters only; ones already in Traditional only get Taiwan character forms), sentences with characters the IME can't type are dropped, and the rest are split into McBopomofo words to count which word follows which. `get_chinese_corpus.py` also converts the Traditional sentences to Simplified and back to estimate the conversion accuracy, and lists the most common mistakes in `data/raw/tatoeba/cmn_tw_report.txt`.
 - **Chinese**: combines McBopomofo's word frequencies with its Zhuyin readings and writes every character and word under the 10-key code of its reading (initial + final + tone, per syllable). A character with several readings keeps the full count for its usual reading, 1/10 for the second and 1/100 for others. Only Big5 characters are kept. Dictionary words never seen in the corpus are kept with a count of 0.
 
 ## Layout optimization and tuning
 
 `optimizer/` holds Python tools (standard library only):
 
+- `tune_zh_rank.py`: types held-out Tatoeba Chinese sentences as syllables through a Python copy of the phrase conversion and reports the share of characters, runs and first words converted right for each word-pair weight; `--write` stores the best one in `zh_next.json`.
 - `tune_en_rank.py`: replays real sentences through a Python copy of `en_rank` to tune the ranking settings. It reads the same `data/curated/en_keyed.json` as the web app, for example `python optimizer/tune_en_rank.py --sentences data/raw/tatoeba/eng_sentences.tsv`.
 - `optimize_layout.py` (**obsolete**): the search that picked the English letter layout, using simulated annealing and hill climbing scored by collisions between common words and keypresses per letter (KPL). It reads `data/unigrams.tsv` and `data/bigrams.tsv`, which the pipeline no longer produces and which have been removed, so it does not run as-is. It is kept as a record of how the layout was chosen.
 
@@ -189,5 +201,6 @@ The data files are derived from third-party sources that keep their own licenses
 |------|-----------|---------|
 | `en_keyed.json` (English words & bigrams) | [Tatoeba](https://tatoeba.org) English sentences | [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/) (the CC0 subset is [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)) |
 | `zh_keyed.json` (Traditional Chinese characters & words) | [McBopomofo](https://github.com/openvanilla/McBopomofo) dictionary data | [MIT](https://opensource.org/licenses/MIT) |
+| `zh_next.json` (Chinese word pairs) | [Tatoeba](https://tatoeba.org) Chinese sentences, converted with [OpenCC](https://github.com/BYVoid/OpenCC)'s tables | [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/) (CC0 subset: CC0 1.0); tables [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
 Full attribution and license text for each source is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and must be kept with any copy of the data files.

@@ -7,8 +7,9 @@ data files.
 
 | Data file | Built from | License |
 |---|---|---|
-| `words.json`, `bigrams.json` (English) | Tatoeba English sentences | CC BY 2.0 FR (the CC0 subset is CC0 1.0) |
-| `zh_words.json`, `zh_ngrams.json` (Traditional Chinese) | McBopomofo dictionary data | MIT |
+| `data/curated/en_keyed.json` (English) | Tatoeba English sentences | CC BY 2.0 FR (the CC0 subset is CC0 1.0) |
+| `data/curated/zh_keyed.json` (Traditional Chinese) | McBopomofo dictionary data | MIT |
+| `data/curated/zh_next.json` (Chinese word pairs) | Tatoeba Chinese (cmn) sentences, converted to Taiwan Traditional with OpenCC's tables | CC BY 2.0 FR (the CC0 subset is CC0 1.0); conversion tables Apache 2.0 |
 
 ---
 
@@ -16,20 +17,34 @@ data files.
 
 - Source: https://tatoeba.org
 - Download: https://downloads.tatoeba.org/exports/per_language/eng/
-  (`eng_sentences.tsv.bz2`, fetched by `scripts/download_data.py`)
+  (`eng_sentences.tsv.bz2`, fetched by `loader/download_data.py`)
 - License: Creative Commons Attribution 2.0 France (CC BY 2.0 FR),
   https://creativecommons.org/licenses/by/2.0/fr/
   Sentences in `eng_sentences_CC0.tsv.bz2` (the `--cc0` option) are released
   under CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
 - Copyright: the individual Tatoeba contributors.
+- Chinese: https://downloads.tatoeba.org/exports/per_language/cmn/
+  (`cmn_sentences.tsv.bz2`, or `cmn_sentences_CC0.tsv.bz2` with `--cc0`,
+  fetched by `loader/download_chinese_corpus.py`), same licenses.
 
 Changes made: the sentences are not redistributed. The English word and
-word-pair (bigram) frequency counts in `words.json` and `bigrams.json` were
-computed from them: the text was split into words, punctuation and accents
+word-pair (bigram) frequency counts in `en_keyed.json` were computed from
+them: the text was split into words, punctuation and accents
 were removed, rare words were dropped and a few stock names were capped.
 
 > English word and bigram frequencies derived from sentences by the
 > contributors of Tatoeba (https://tatoeba.org), licensed under CC BY 2.0 FR
+> (https://creativecommons.org/licenses/by/2.0/fr/).
+
+Chinese changes made: the sentences are not redistributed. Sentences written
+in Simplified Chinese were converted to Taiwan Traditional Chinese with
+OpenCC's conversion tables, sentences with characters the IME can't type were
+dropped, the text was split into dictionary words and only counts of
+neighbouring word pairs (`zh_next.json`) were kept. Pairs leading to
+Tatoeba's stock names and places (湯姆, 瑪麗, 波士頓 …) were removed.
+
+> Chinese word-pair frequencies derived from sentences by the contributors of
+> Tatoeba (https://tatoeba.org), licensed under CC BY 2.0 FR
 > (https://creativecommons.org/licenses/by/2.0/fr/).
 
 ---
@@ -37,7 +52,7 @@ were removed, rare words were dropped and a few stock names were capped.
 ## 2. McBopomofo (小麥注音輸入法)
 
 - Source: https://github.com/openvanilla/McBopomofo
-- Files used (fetched by `scripts/download_chinese.py`):
+- Files used (fetched by `loader/download_chinese.py`):
   `Source/Data/phrase.occ`, `Source/Data/BPMFBase.txt`,
   `Source/Data/BPMFMappings.txt`, `Source/Data/heterophony1.list`,
   `Source/Data/heterophony2.list`
@@ -45,7 +60,7 @@ were removed, rare words were dropped and a few stock names were capped.
   (`BPMFMappings.txt`) was originally derived from the `tsi.src` file of
   libtabe (BSD licensed).
 
-Changes made: `zh_words.json` and `zh_ngrams.json` combine McBopomofo's word
+Changes made: `zh_keyed.json` combines McBopomofo's word
 frequencies with its Zhuyin readings. Words with non-Big5 characters were
 removed, words are grouped by pronunciation, and the counts of secondary
 readings of single characters were scaled down.
@@ -73,3 +88,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 3. OpenCC (Open Chinese Convert)
+
+- Source: https://github.com/BYVoid/OpenCC
+- Files used (fetched by `loader/download_chinese_corpus.py`, read by
+  `loader/get_chinese_corpus.py`; the OpenCC program itself is not used):
+  `data/dictionary/STCharacters.txt`, `STPhrases.txt`, `TWPhrases.txt`,
+  `TWVariants.txt`, `TWVariantsPhrases.txt`, `TSCharacters.txt`,
+  `TSPhrases.txt`, `CJK_Compatibility_Ideographs.txt`
+- License: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+  (compatible with GPLv3). Copyright (c) the OpenCC contributors.
+
+The tables are only used to convert the Tatoeba sentences while building the
+data; they are not copied into this project or its data files.
